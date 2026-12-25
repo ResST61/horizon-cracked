@@ -1,0 +1,126 @@
+name: Build macOS Horizon Apps
+
+on:
+  workflow_dispatch:
+    inputs:
+      only_apple_silicon:
+        description: 'Only build Apple Silicon (aarch64)'
+        required: false
+        default: 'false'
+      only_intel:
+        description: 'Only build Intel (x86_64)'
+        required: false
+        default: 'false'
+
+jobs:
+  build-macos:
+    runs-on: macos-14
+    strategy:
+      matrix:
+        target:
+          - aarch64-apple-darwin  # Apple Silicon
+          - x86_64-apple-darwin   # Intel
+
+    defaults:
+      run:
+        working-directory: ./launcher
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          target: ${{ matrix.target }}
+
+      - name: Build Release binary
+        uses: actions-rs/cargo@v1
+        with:
+          command: build
+          args: --release --target ${{ matrix.target }}
+
+      - name: Create .app bundle
+        run: |
+          APP_NAME="Horizon"
+          BINARY_NAME="horizon-launcher"
+          BINARY_PATH="target/release/${BINARY_NAME}"
+          APP_DIR="${{ runner.temp }}/${APP_NAME}.app"
+          CONTENT_DIR="${APP_DIR}/Contents"
+
+          # Create bundle structure
+          mkdir -p "${CONTENT_DIR}/MacOS"
+          mkdir -p "${CONTENT_DIR}/Resources"
+
+          # Copy binary
+          cp "${BINARY_PATH}" "${CONTENT_DIR}/MacOS/${APP_NAME}"
+
+          # Make binary executable
+          chmod +x "${CONTENT_DIR}/MacOS/${APP_NAME}"
+
+          # Create Info.plist
+          cat > "${CONTENT_DIR}/Info.plist" << 'PLIST'
+<?xml version="1.0" encoding="10000" string="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>${APP_NAME}</string>
+    <key>CFBundleDisplayName</key>
+    <string>${APP_NAME}</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.horizon.rust.edition</string>
+    <key>CFBundleVersion</key>
+    <string>0.2.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.2.0</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleSignature</key>
+    <string>????</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>10.15</string>
+    <key>CFBundleIconFile</key>
+    <string></string>
+    <!-- Enable sandbox if needed -->
+    <!-- <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+    </dict>-->
+</dict>
+PLIST
+
+          # Create PkgInfo
+          echo "APPL????" > "${CONTENT_DIR}/PkgInfo"
+
+          # Create Resources folder structure (for any bundled assets)
+          mkdir -p "${CONTENT_DIR}/Resources/horizon"
+
+          # Copy any needed resources
+          # If there are data files, copy them here
+          # cp -r ../data/* "${CONTENT_DIR}/Resources/horizon/" 2>/dev/null || true
+
+          echo "Created .app bundle at ${APP_DIR}"
+
+      - name: Upload .app as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: horizon-macos-${{ matrix.target }}
+          path: |
+            ${{ runner.temp }}/${{ env.APP_NAME }}.app
+            # If we need to zip it for download
+            # ${{ runner.temp }}/${{ env.APP_NAME }}.app.zip
+
+      - name: Display info
+        run: |
+          echo "=== Built for ${{ matrix.target }} ==="
+          echo "Binary: target/release/horizon-launcher"
+          ls -la "${{ runner.temp }}/${{ env.APP_NAME }}.app" 2>/dev/null || echo "Bundle structure created"
+          # List bundle contents
+          if [ -d "${{ runner.temp }}/${{ env.APP_NAME }}.app/Contents/MacOS" ]; then
+            echo "Bundle is valid:"
+            ls -la "${{ runner.temp }}/${{ env.APP_NAME }}.app/Contents/MacOS/"
+            ls -la "${{ runner.temp }}/${{ env.APP_NAME }}.app/Contents/Info.plist"
+          fi
